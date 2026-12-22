@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Прыгающий Огурец 🥒</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #f0f0f0;
+            font-family: 'Courier New', monospace;
+            user-select: none;
+        }
+
+        .game-container {
+            text-align: center;
+            background: #fff;
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.15);
+        }
+
+        canvas {
+            border: 2px solid #333;
+            border-radius: 8px;
+            display: block;
+            background: #fafafa;
+            cursor: pointer;
+        }
+
+        .hud {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            padding: 0 8px;
+        }
+
+        .score {
+            font-size: 20px;
+            font-weight: bold;
+            color: #2d5a1e;
+        }
+
+        .high-score {
+            font-size: 16px;
+            color: #888;
+        }
+
+        .game-over {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255,255,255,0.95);
+            padding: 24px 40px;
+            border-radius: 16px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+            text-align: center;
+            z-index: 10;
+        }
+
+        .game-over.show {
+            display: block;
+        }
+
+        .game-over h2 {
+            font-size: 28px;
+            color: #d9534f;
+            margin-bottom: 8px;
+        }
+
+        .game-over p {
+            font-size: 18px;
+            color: #555;
+            margin-bottom: 16px;
+        }
+
+        .restart-btn {
+            background: #2d5a1e;
+            color: white;
+            border: none;
+            padding: 10px 28px;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: background 0.2s;
+        }
+
+        .restart-btn:hover {
+            background: #3d7a2e;
+        }
+
+        .game-wrapper {
+            position: relative;
+            display: inline-block;
+        }
+
+        .hint {
+            margin-top: 10px;
+            color: #999;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <div class="game-wrapper">
+            <div class="hud">
+                <div class="score">🥒 Счёт: <span id="score">0</span></div>
+                <div class="high-score">Рекорд: <span id="highScore">0</span></div>
+            </div>
+            <canvas id="gameCanvas" width="800" height="300"></canvas>
+            <div class="game-over" id="gameOver">
+                <h2>Ой! Огурец разбился!</h2>
+                <p>Счёт: <span id="finalScore">0</span></p>
+                <button class="restart-btn" id="restartBtn">Попробовать снова</button>
+            </div>
+        </div>
+        <div class="hint">Нажмите ПРОБЕЛ или кликните, чтобы прыгнуть</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const highScoreEl = document.getElementById('highScore');
+        const gameOverEl = document.getElementById('gameOver');
+        const finalScoreEl = document.getElementById('finalScore');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // === Константы ===
+        const GROUND_Y = 260;          // Y-координата земли
+        const GRAVITY = 0.6;           // Гравитация
+        const JUMP_FORCE = -12;        // Сила прыжка
+        const BASE_SPEED = 5;          // Начальная скорость
+        const MAX_SPEED = 13;          // Максимальная скорость
+        const SPEED_INCREASE = 0.001;  // Ускорение
+        const CUCUMBER_W = 40;
+        const CUCUMBER_H = 50;
+
+        // === Состояние игры ===
+        let gameRunning = true;
+        let score = 0;
+        let highScore = parseInt(localStorage.getItem('cucumberHighScore') || '0');
+        let speed = BASE_SPEED;
+        let frameCount = 0;
+
+        // === Огурец ===
+        const cucumber = {
+            x: 100,
+            y: GROUND_Y - CUCUMBER_H,
+            w: CUCUMBER_W,
+            h: CUCUMBER_H,
+            vy: 0,
+            grounded: true,
+            squash: 0  // для анимации сжатия
+        };
+
+        // === Препятствия ===
+        let obstacles = [];
+
+        // === Частицы (для эффектов) ===
+        let particles = [];
+
+        // === Фон ===
+        let clouds = [];
+        for (let i = 0; i < 5; i++) {
+            clouds.push({
+                x: Math.random() * 800,
+                y: 30 + Math.random() * 100,
+                w: 60 + Math.random() * 80,
+                speed: 0.2 + Math.random() * 0.5
+            });
+        }
+
+        // === Земля (линия с небольшими неровностями) ===
+        const groundDots = [];
+        for (let i = 0; i < 40; i++) {
+            groundDots.push({
+                x: i * 22,
+                y: GROUND_Y + 2 + Math.random() * 6,
+                size: 2 + Math.random() * 3
+            });
+        }
+
+        // ======================
+        //   ИГРОВАЯ ЛОГИКА
+        // ======================
+
+        function resetGame() {
+            gameRunning = true;
+            score = 0;
+            speed = BASE_SPEED;
+            frameCount = 0;
+            obstacles = [];
+            particles = [];
+            cucumber.y = GROUND_Y - CUCUMBER_H;
+            cucumber.vy = 0;
+            cucumber.grounded = true;
+            cucumber.squash = 0;
+            gameOverEl.classList.remove('show');
+            scoreEl.textContent = '0';
+            updateHighScoreDisplay();
+        }
+
+        function updateHighScoreDisplay() {
+            highScoreEl.textContent = highScore;
+        }
+
+        function jump() {
+            if (!gameRunning) return;
+            if (cucumber.grounded) {
+                cucumber.vy = JUMP_FORCE;
+                cucumber.grounded = false;
+                cucumber.squash = 0.3;
+                // Частицы при прыжке
+                for (let i = 0; i < 6; i++) {
+                    particles.push({
+                        x: cucumber.x + cucumber.w / 2,
+                        y: cucumber.y + cucumber.h,
+                        vx: (Math.random() - 0.5) * 3,
+                        vy: Math.random() * 2 + 1,
+                        life: 20 + Math.random() * 10,
+                        color: '#7cb342'
+                    });
+                }
+            }
+        }
+
+        function spawnObstacle() {
+            // Случайный тип препятствия
+            const type = Math.random();
+            let w, h, color, emoji;
+
+            if (type < 0.5) {
+                // Кактус (как в оригинале)
+                w = 25 + Math.random() * 15;
+                h = 35 + Math.random() * 25;
+                color = '#2d5a1e';
+                emoji = '🌵';
+            } else if (type < 0.8) {
+                // Помидор
+                w = 30 + Math.random() * 10;
+                h = 35 + Math.random() * 15;
+                color = '#e53935';
+                emoji = '🍅';
+            } else {
+                // Перец
+                w = 20 + Math.random() * 10;
+                h = 40 + Math.random() * 20;
+                color = '#ff6f00';
+                emoji = '🌶️';
+            }
+
+            obstacles.push({
+                x: canvas.width + 20,
+                y: GROUND_Y - h,
+                w: w,
+                h: h,
+                color: color,
+                emoji: emoji,
+                passed: false
+            });
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            frameCount++;
+
+            // Ускорение со временем
+            speed = Math.min(MAX_SPEED, BASE_SPEED + score * SPEED_INCREASE);
+
+            // --- Огурец: гравитация ---
+            cucumber.vy += GRAVITY;
+            cucumber.y += cucumber.vy;
+
+            if (cucumber.y >= GROUND_Y - cucumber.h) {
+                cucumber.y = GROUND_Y - cucumber.h;
+                cucumber.vy = 0;
+                if (!cucumber.grounded) {
+                    cucumber.grounded = true;
+                    cucumber.squash = 0.2;
+                }
+            }
+
+            // Затухание сжатия
+            if (cucumber.squash > 0) {
+                cucumber.squash *= 0.85;
+                if (cucumber.squash < 0.01) cucumber.squash = 0;
+            }
+
+            // --- Препятствия ---
+            // Спавн
+            const spawnInterval = Math.max(35, 80 - Math.floor(score / 10));
+            if (frameCount % spawnInterval === 0 && obstacles.length < 3) {
+                if (Math.random() < 0.7) {
+                    spawnObstacle();
+                }
+            }
+
+            // Движение и проверка столкновений
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                obs.x -= speed;
+
+                // Удаление за экраном
+                if (obs.x + obs.w < 0) {
+                    obstacles.splice(i, 1);
+                    continue;
+                }
+
+                // Подсчёт очков
+                if (!obs.passed && obs.x + obs.w < cucumber.x) {
+                    obs.passed = true;
+                    score++;
+                    scoreEl.textContent = score;
+                }
+
+                // Столкновение (AABB)
+                if (cucumber.x < obs.x + obs.w &&
+                    cucumber.x + cucumber.w > obs.x &&
+                    cucumber.y < obs.y + obs.h &&
+                    cucumber.y + cucumber.h > obs.y) {
+                    gameOver();
+                    return;
+                }
+            }
+
+            // --- Частицы ---
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.1;
+                p.life--;
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+
+            // --- Облака ---
+            for (const c of clouds) {
+                c.x -= c.speed + speed * 0.1;
+                if (c.x + c.w < 0) {
+                    c.x = canvas.width + Math.random() * 100;
+                    c.y = 30 + Math.random() * 100;
+                }
+            }
+        }
+
+        function gameOver() {
+            gameRunning = false;
+
+            // Обновляем рекорд
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('cucumberHighScore', highScore);
+            }
+            updateHighScoreDisplay();
+
+            finalScoreEl.textContent = score;
+            gameOverEl.classList.add('show');
+
+            // Взрыв частиц
+            for (let i = 0; i < 25; i++) {
+                particles.push({
+                    x: cucumber.x + cucumber.w / 2,
+                    y: cucumber.y + cucumber.h / 2,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8 - 3,
+                    life: 30 + Math.random() * 20,
+                    color: ['#7cb342', '#558b2f', '#aed581', '#33691e'][Math.floor(Math.random() * 4)]
+                });
+            }
+        }
+
+        // ======================
+        //   ОТРИСОВКА
+        // ======================
+
+        function drawCucumber() {
+            const cx = cucumber.x + cucumber.w / 2;
+            const cy = cucumber.y + cucumber.h / 2;
+            const sx = 1 + cucumber.squash * 0.3;
+            const sy = 1 - cucumber.squash * 0.3;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(sx, sy);
+
+            // Тело огурца (вытянутый овал)
+            const w = cucumber.w;
+            const h = cucumber.h;
+
+            // Основной градиент
+            const grad = ctx.createLinearGradient(-w/2, -h/2, w/2, h/2);
+            grad.addColorStop(0, '#8bc34a');
+            grad.addColorStop(0.5, '#7cb342');
+            grad.addColorStop(1, '#558b2f');
+
+            ctx.beginPath();
+            ctx.ellipse(0, 0, w/2, h/2, 0, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.strokeStyle = '#33691e';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Пупырышки на огурце
+            ctx.fillStyle = '#4a7c2e';
+            const bumps = [
+                [-w*0.2, -h*0.15], [w*0.15, -h*0.2], [-w*0.1, h*0.15],
+                [w*0.2, h*0.1], [0, -h*0.25], [-w*0.25, h*0.05],
+                [w*0.05, h*0.25], [-w*0.15, -h*0.05], [w*0.25, -h*0.05]
+            ];
+            for (const [bx, by] of bumps) {
+                ctx.beginPath();
+                ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Глазки (весёлые)
+            const eyeY = -h * 0.1;
+            const eyeX = w * 0.12;
+
+            // Белки
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(-eyeX, eyeY, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(eyeX, eyeY, 6, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Зрачки
+            ctx.fillStyle = '#222';
+            ctx.beginPath();
+            ctx.arc(-eyeX + 1, eyeY, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(eyeX + 1, eyeY, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Улыбка
+            ctx.beginPath();
+            ctx.strokeStyle = '#33691e';
+            ctx.lineWidth = 2.5;
+            ctx.arc(0, h * 0.05, w * 0.25, 0.1, Math.PI - 0.1);
+            ctx.stroke();
+
+            // Ручки (маленькие, по бокам)
+            ctx.fillStyle = '#7cb342';
+            ctx.strokeStyle = '#33691e';
+            ctx.lineWidth = 1.5;
+
+            // Левая ручка
+            ctx.beginPath();
+            ctx.ellipse(-w/2 - 3, h*0.1, 5, 8, -0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Правая ручка
+            ctx.beginPath();
+            ctx.ellipse(w/2 + 3, h*0.1, 5, 8, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Хохолок (листик сверху)
+            ctx.fillStyle = '#4caf50';
+            ctx.beginPath();
+            ctx.ellipse(0, -h/2 - 4, 6, 10, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#2e7d32';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function drawObstacle(obs) {
+            // Рисуем эмодзи как основное препятствие
+            ctx.save();
+            ctx.font = `${Math.min(obs.w, obs.h) * 1.2}px serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(obs.emoji, obs.x + obs.w / 2, obs.y + obs.h + 4);
+            ctx.restore();
+        }
+
+        function drawClouds() {
+            ctx.fillStyle = 'rgba(200, 220, 240, 0.6)';
+            for (const c of clouds) {
+                ctx.beginPath();
+                ctx.ellipse(c.x, c.y, c.w * 0.5, c.w * 0.25, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(c.x - c.w * 0.3, c.y + 4, c.w * 0.35, c.w * 0.2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(c.x + c.w * 0.3, c.y + 4, c.w * 0.35, c.w * 0.2, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawGround() {
+            // Линия земли
+            ctx.strokeStyle = '#8d6e63';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(0, GROUND_Y);
+            ctx.lineTo(canvas.width, GROUND_Y);
+            ctx.stroke();
+
+            // Камешки / травинки
+            ctx.fillStyle = '#a1887f';
+            for (const dot of groundDots) {
+                // Двигаем точки вместе с землёй
+                dot.x -= speed * 0.5;
+                if (dot.x < -10) {
+                    dot.x = canvas.width + Math.random() * 20;
+                    dot.y = GROUND_Y + 2 + Math.random() * 6;
+                    dot.size = 2 + Math.random() * 3;
+                }
+                ctx.beginPath();
+                ctx.arc(dot.x, dot.y, dot.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawParticles() {
+            for (const p of particles) {
+                ctx.globalAlpha = Math.max(0, p.life / 30);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 3 + Math.random() * 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function draw() {
+            // Фон
+            ctx.fillStyle = '#fafafa';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Облака
+            drawClouds();
+
+            // Земля
+            drawGround();
+
+            // Препятствия
+            for (const obs of obstacles) {
+                drawObstacle(obs);
+            }
+
+            // Огурец
+            drawCucumber();
+
+            // Частицы
+            drawParticles();
+
+            // Линия земли поверх (чтобы казалось, что ноги на земле)
+            ctx.strokeStyle = '#8d6e63';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, GROUND_Y);
+            ctx.lineTo(canvas.width, GROUND_Y);
+            ctx.stroke();
+        }
+
+        // ======================
+        //   ИГРОВОЙ ЦИКЛ
+        // ======================
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ======================
+        //   УПРАВЛЕНИЕ
+        // ======================
+
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                e.preventDefault();
+                jump();
+            }
+        });
+
+        canvas.addEventListener('click', jump);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            jump();
+        }, { passive: false });
+
+        restartBtn.addEventListener('click', () => {
+            resetGame();
+        });
+
+        // ======================
+        //   СТАРТ
+        // ======================
+
+        updateHighScoreDisplay();
+        gameLoop();
+    </script>
+</body>
+</html>
